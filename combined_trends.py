@@ -1,8 +1,19 @@
+"""
+combined_trends.py: Aggregation and Compliance Engine Module
+
+This module merges the leading trends from Google with trailing commercial validation from Amazon.
+Crucially, it acts as the business filter logic pipeline: assessing product shelf life viability,
+categorizing product types, and cross-referencing against FDA/Import restriction lists.
+"""
 import pandas as pd
 
 from amazon_api import build_amazon_trends_payload
 from google_api import build_google_trends_payload
 from restriction_list import restriction_list
+from temporary_demo_data import (
+    TEMPORARY_AMAZON_TRENDS_RECORDS,
+    TEMPORARY_GOOGLE_TRENDS_RECORDS,
+)
 
 
 LONG_SHELF_LIFE_FORMATS = {
@@ -171,16 +182,62 @@ def build_combined_trend_records(
     google_geo="US",
     amazon_seed_keywords=None,
     amazon_max_keywords=None,
+    use_temporary_demo_data=False,
 ):
-    google_payload = build_google_trends_payload(
-        seed_keywords=google_seed_keywords,
-        timeframe=google_timeframe,
-        geo=google_geo,
-    )
-    amazon_payload = build_amazon_trends_payload(
-        seed_keywords=amazon_seed_keywords,
-        max_keywords=amazon_max_keywords,
-    )
+    source_errors = {}
+
+    if use_temporary_demo_data:
+        google_payload = {
+            "source": "google_trends",
+            "meta": {
+                "timeframe": google_timeframe,
+                "geo": google_geo,
+                "record_count": len(TEMPORARY_GOOGLE_TRENDS_RECORDS),
+                "temporary_demo_data": True,
+            },
+            "records": TEMPORARY_GOOGLE_TRENDS_RECORDS,
+        }
+        amazon_payload = {
+            "source": "amazon_trends",
+            "meta": {
+                "record_count": len(TEMPORARY_AMAZON_TRENDS_RECORDS),
+                "temporary_demo_data": True,
+            },
+            "records": TEMPORARY_AMAZON_TRENDS_RECORDS,
+        }
+    else:
+        try:
+            google_payload = build_google_trends_payload(
+                seed_keywords=google_seed_keywords,
+                timeframe=google_timeframe,
+                geo=google_geo,
+            )
+        except Exception as exc:
+            google_payload = {
+                "source": "google_trends",
+                "meta": {
+                    "timeframe": google_timeframe,
+                    "geo": google_geo,
+                    "record_count": 0,
+                },
+                "records": [],
+            }
+            source_errors["google_trends"] = str(exc)
+
+        try:
+            amazon_payload = build_amazon_trends_payload(
+                seed_keywords=amazon_seed_keywords,
+                max_keywords=amazon_max_keywords,
+            )
+        except Exception as exc:
+            amazon_payload = {
+                "source": "amazon_trends",
+                "meta": {
+                    "record_count": 0,
+                },
+                "records": [],
+            }
+            source_errors["amazon_trends"] = str(exc)
 
     combined_lookup = {}
 
@@ -229,7 +286,7 @@ def build_combined_trend_records(
             "passes"
         ]
 
-    return list(combined_lookup.values())
+    return list(combined_lookup.values()), source_errors
 
 
 def build_combined_trends_payload(
@@ -238,13 +295,15 @@ def build_combined_trends_payload(
     google_geo="US",
     amazon_seed_keywords=None,
     amazon_max_keywords=None,
+    use_temporary_demo_data=False,
 ):
-    records = build_combined_trend_records(
+    records, source_errors = build_combined_trend_records(
         google_seed_keywords=google_seed_keywords,
         google_timeframe=google_timeframe,
         google_geo=google_geo,
         amazon_seed_keywords=amazon_seed_keywords,
         amazon_max_keywords=amazon_max_keywords,
+        use_temporary_demo_data=use_temporary_demo_data,
     )
 
     return {
@@ -253,6 +312,8 @@ def build_combined_trends_payload(
             "google_timeframe": google_timeframe,
             "google_geo": google_geo,
             "record_count": len(records),
+            "source_errors": source_errors,
+            "temporary_demo_data": use_temporary_demo_data,
         },
         "records": records,
     }
@@ -264,13 +325,15 @@ def build_combined_trends_dataframe(
     google_geo="US",
     amazon_seed_keywords=None,
     amazon_max_keywords=None,
+    use_temporary_demo_data=False,
 ):
-    records = build_combined_trend_records(
+    records, _source_errors = build_combined_trend_records(
         google_seed_keywords=google_seed_keywords,
         google_timeframe=google_timeframe,
         google_geo=google_geo,
         amazon_seed_keywords=amazon_seed_keywords,
         amazon_max_keywords=amazon_max_keywords,
+        use_temporary_demo_data=use_temporary_demo_data,
     )
 
     rows = []
